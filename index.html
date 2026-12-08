@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Iceland World - Heavy Graphics Alpha (JavaScript)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background: #060c14;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      overflow: hidden;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+    }
+    canvas {
+      border: 2px solid #2a4c69;
+      border-radius: 12px;
+      background: #0f2133;
+      max-width: 100vw;
+      max-height: 100vh;
+      box-shadow: 0 22px 55px rgba(0, 0, 0, 0.85);
+    }
+
+    /* Start Screen: Top = PC, Bottom = Mobile */
+    #startScreen {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at top, rgba(22, 52, 79, 0.94), rgba(5, 11, 18, 0.98));
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      z-index: 30;
+    }
+    .start-box {
+      width: 370px;
+      background: rgba(15, 30, 46, 0.96);
+      border: 1px solid rgba(130, 210, 255, 0.35);
+      border-radius: 16px;
+      padding: 26px;
+      text-align: center;
+      color: #eef8ff;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
+    }
+    .start-box h1 {
+      font-size: 22px;
+      color: #8fd7ff;
+      margin-bottom: 6px;
+    }
+    .start-box p {
+      font-size: 13px;
+      color: #b7d0e6;
+      margin-bottom: 18px;
+    }
+    .mode-btn {
+      width: 100%;
+      padding: 14px 16px;
+      margin: 10px 0;
+      border: none;
+      border-radius: 11px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.12s ease, filter 0.15s ease;
+    }
+    .mode-btn:hover { filter: brightness(1.08); }
+    .mode-btn:active { transform: scale(0.97); }
+    #pcStart {
+      background: linear-gradient(135deg, #2885f5, #175bc0);
+      color: #fff;
+    }
+    #mobileStart {
+      background: linear-gradient(135deg, #25b865, #168546);
+      color: #fff;
+    }
+    .info-text {
+      margin-top: 12px;
+      font-size: 11.5px;
+      color: #8eb2cf;
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Start Screen -->
+  <div id="startScreen">
+    <div class="start-box">
+      <h1>ICELAND HEAVY ALPHA</h1>
+      <p>Ultra-Detailed JS World • No NPCs • C1 / C2 / C3</p>
+      <button id="pcStart" class="mode-btn">💻 PC Mode (WASD • Shift • Space • C)</button>
+      <button id="mobileStart" class="mode-btn">📱 Mobile Mode (Touch Controls)</button>
+      <div class="info-text">
+        Press <b>C</b> to cycle views, <b>C + 1/2/3</b> for direct camera, or tap <b>C1 / C2 / C3</b> top-left.
+      </div>
+    </div>
+  </div>
+
+  <canvas id="gameCanvas" width="960" height="640"></canvas>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const startScreen = document.getElementById("startScreen");
+
+    const WORLD_W = 2000;
+    const WORLD_H = 1400;
+
+    let isPC = true;
+    let started = false;
+
+    // 0 = First-Person (C1), 1 = Second-Person (C2), 2 = Third-Person (C3)
+    const CAM_NAMES = ["C1: First-Person", "C2: Second-Person", "C3: Third-Person"];
+    let camIndex = 0;
+
+    // Two-step camera key: 'c' followed by '1', '2', or '3'
+    let directArmed = false;
+    let directTimer = null;
+
+    // Player State (No NPCs in world)
+    const player = {
+      x: 430,
+      y: 570,
+      size: 32,
+      speed: 4.3,
+      facingAngle: -Math.PI / 4,
+      walkCycle: 0,
+      isMoving: false,
+      isCrouching: false,
+      isJumping: false,
+      jumpZ: 0,
+      jumpVel: 0
+    };
+
+    const keys = { up: false, down: false, left: false, right: false };
+
+    // Top-Left C1, C2, C3 UI Buttons
+    const camHUDButtons = [
+      { id: 0, label: "C1", x: 16,  y: 16, w: 46, h: 36 },
+      { id: 1, label: "C2", x: 68,  y: 16, w: 46, h: 36 },
+      { id: 2, label: "C3", x: 120, y: 16, w: 46, h: 36 }
+    ];
+
+    // Mobile Touch Controls
+    const touchPads = {
+      up:     { x: 86,  y: 468, w: 56,  h: 56,  label: "▲" },
+      down:   { x: 86,  y: 576, w: 56,  h: 56,  label: "▼" },
+      left:   { x: 26,  y: 522, w: 56,  h: 56,  label: "◄" },
+      right:  { x: 146, y: 522, w: 56,  h: 56,  label: "►" },
+      jump:   { x: 816, y: 492, w: 114, h: 58,  label: "JUMP" },
+      crouch: { x: 816, y: 564, w: 114, h: 52,  label: "CROUCH" }
+    };
+
+    // Heavy Detail Iceland Mountains
+    const mountains = [
+      { x: 210,  y: 190, w: 245, h: 185 },
+      { x: 420,  y: 140, w: 295, h: 225 },
+      { x: 1220, y: 175, w: 275, h: 205 },
+      { x: 1460, y: 240, w: 235, h: 175 },
+      { x: 230,  y: 990, w: 255, h: 195 },
+      { x: 1380, y: 1010, w: 265, h: 200 }
+    ];
+
+    // Detailed Icelandic Houses
+    const houses = [
+      { x: 340,  y: 430, roof: "#c93838" },
+      { x: 480,  y: 395, roof: "#2c75c7" },
+      { x: 415,  y: 545, roof: "#2b9464" },
+      { x: 1250, y: 480, roof: "#c93838" },
+      { x: 1390, y: 550, roof: "#2c75c7" },
+      { x: 1290, y: 680, roof: "#2b9464" }
+    ];
+
+    // Rocks, Moss Tufts & Ambient Drift Particles for Heavy Graphics
+    const rocks = [
+      { x: 280, y: 630, r: 11 }, { x: 550, y: 680, r: 14 }, { x: 660, y: 470, r: 9 },
+      { x: 1150, y: 600, r: 12 }, { x: 1520, y: 700, r: 11 }, { x: 780, y: 920, r: 14 },
+      { x: 1120, y: 880, r: 10 }, { x: 520, y: 940, r: 12 }, { x: 1620, y: 430, r: 13 }
+    ];
+
+    const grassTufts = Array.from({ length: 140 }, (_, i) => ({
+      x: ((i * 197) % (WORLD_W - 120)) + 60,
+      y: ((i * 313) % (WORLD_H - 260)) + 190,
+      scale: 0.7 + (i % 5) * 0.15
+    }));
+
+    const clouds = [
+      { x: 180,  y: 75, w: 220, h: 48, speed: 0.22 },
+      { x: 640,  y: 55, w: 270, h: 56, speed: 0.17 },
+      { x: 1180, y: 85, w: 240, h: 50, speed: 0.20 },
+      { x: 1650, y: 62, w: 260, h: 54, speed: 0.15 }
+    ];
+
+    const snowMotes = Array.from({ length: 75 }, (_, i) => ({
+      x: (i * 83) % canvas.width,
+      y: (i * 59) % canvas.height,
+      r: 1.2 + (i % 3) * 0.9,
+      vy: 0.6 + (i % 4) * 0.25,
+      vx: -0.35 + (i % 5) * 0.15
+    }));
+
+    // Start Mode Selection
+    document.getElementById("pcStart").addEventListener("click", () => {
+      isPC = true;
+      started = true;
+      startScreen.style.display = "none";
+    });
+
+    document.getElementById("mobileStart").addEventListener("click", () => {
+      isPC = false;
+      started = true;
+      startScreen.style.display = "none";
+    });
+
+    function selectCamera(idx) {
+      camIndex = ((idx % 3) + 3) % 3;
+      directArmed = false;
+      if (directTimer) clearTimeout(directTimer);
+    }
+
+    function cycleCamera() {
+      camIndex = (camIndex + 1) % 3;
+    }
+
+    function startJump() {
+      if (!player.isJumping) {
+        player.isJumping = true;
+        player.jumpVel = 10.2;
+      }
+    }
+
+    // Keyboard Events
+    window.addEventListener("keydown", (e) => {
+      if (!started) return;
+      const k = e.key.toLowerCase();
+
+      if (directArmed) {
+        if (e.key === "1") { selectCamera(0); return; }
+        if (e.key === "2") { selectCamera(1); return; }
+        if (e.key === "3") { selectCamera(2); return; }
+      }
+
+      if (k === "c") {
+        cycleCamera();
+        directArmed = true;
+        if (directTimer) clearTimeout(directTimer);
+        directTimer = setTimeout(() => {
+          directArmed = false;
+        }, 750);
+        return;
+      }
+
+      if (!isPC) return;
+
+      if (k === "w" || e.key === "ArrowUp") keys.up = true;
+      if (k === "s" || e.key === "ArrowDown") keys.down = true;
+      if (k === "a" || e.key === "ArrowLeft") keys.left = true;
+      if (k === "d" || e.key === "ArrowRight") keys.right = true;
+      if (e.key === "Shift") player.isCrouching = true;
+      if (e.code === "Space") {
+        e.preventDefault();
+        startJump();
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (!isPC) return;
+      const k = e.key.toLowerCase();
+      if (k === "w" || e.key === "ArrowUp") keys.up = false;
+      if (k === "s" || e.key === "ArrowDown") keys.down = false;
+      if (k === "a" || e.key === "ArrowLeft") keys.left = false;
+      if (k === "d" || e.key === "ArrowRight") keys.right = false;
+      if (e.key === "Shift") player.isCrouching = false;
+    });
+
+    // Pointer / Touch Helpers
+    function toCanvasXY(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left) * (canvas.width / rect.width),
+        y: (clientY - rect.top) * (canvas.height / rect.height)
+      };
+    }
+
+    function pointInBox(pt, box) {
+      return pt.x >= box.x && pt.x <= box.x + box.w && pt.y >= box.y && pt.y <= box.y + box.h;
+    }
+
+    function handleDown(clientX, clientY) {
+      if (!started) return;
+      const pt = toCanvasXY(clientX, clientY);
+
+      // Top-left C1, C2, C3 buttons work in both modes
+      for (const b of camHUDButtons) {
+        if (pointInBox(pt, b)) {
+          selectCamera(b.id);
+          return;
+        }
+      }
+
+      if (isPC) return;
+      if (pointInBox(pt, touchPads.up)) keys.up = true;
+      if (pointInBox(pt, touchPads.down)) keys.down = true;
+      if (pointInBox(pt, touchPads.left)) keys.left = true;
+      if (pointInBox(pt, touchPads.right)) keys.right = true;
+      if (pointInBox(pt, touchPads.jump)) startJump();
+      if (pointInBox(pt, touchPads.crouch)) player.isCrouching = !player.isCrouching;
+    }
+
+    function handleUp() {
+      if (isPC) return;
+      keys.up = keys.down = keys.left = keys.right = false;
+    }
+
+    canvas.addEventListener("mousedown", (e) => handleDown(e.clientX, e.clientY));
+    window.addEventListener("mouseup", handleUp);
+    canvas.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) handleDown(t.clientX, t.clientY);
+    }, { passive: false });
+    canvas.addEventListener("touchend", (e) => {
+      e.preventDefault();
+      handleUp();
+    });
+
+    // Simulation Update
+    function update() {
+      if (!started) return;
+
+      // Drifting clouds
+      for (const cl of clouds) {
+        cl.x += cl.speed;
+        if (cl.x - cl.w > WORLD_W) cl.x = -cl.w;
+      }
+
+      // Ambient snow/frost particles
+      for (const sm of snowMotes) {
+        sm.x += sm.vx;
+        sm.y += sm.vy;
+        if (sm.y > canvas.height) { sm.y = -6; sm.x = Math.random() * canvas.width; }
+        if (sm.x < 0) sm.x = canvas.width;
+        if (sm.x > canvas.width) sm.x = 0;
+      }
+
+      const spd = player.isCrouching ? player.speed * 0.45 : player.speed;
+      let dx = 0, dy = 0;
+
+      if (keys.up) dy -= 1;
+      if (keys.down) dy += 1;
+      if (keys.left) dx -= 1;
+      if (keys.right) dx += 1;
+
+      player.isMoving = (dx !== 0 || dy !== 0);
+      if (player.isMoving) {
+        const len = Math.hypot(dx, dy);
+        dx = (dx / len) * spd;
+        dy = (dy / len) * spd;
+        player.facingAngle = Math.atan2(dy, dx);
+        player.walkCycle += player.isCrouching ? 0.12 : 0.25;
+      } else {
+        player.walkCycle = 0;
+      }
+
+      if (player.isJumping) {
+        player.jumpZ += player.jumpVel;
+        player.jumpVel -= 0.58;
+        if (player.jumpZ <= 0) {
+          player.jumpZ = 0;
+          player.isJumping = false;
+        }
+      }
+
+      let nx = player.x + dx;
+      let ny = player.y + dy;
+
+      // Iceland River zone around X = 955..1065
+      const inRiver = (nx + player.size > 960 && nx < 1060);
+      if (inRiver && player.jumpZ < 14) {
+        nx = player.x + dx * 0.35;
+        ny = player.y + dy * 0.35;
+      }
+
+      player.x = Math.max(40, Math.min(WORLD_W - 40, nx));
+      player.y = Math.max(150, Math.min(WORLD_H - 40, ny));
+    }
+
+    // Heavy Detail Mountain with Multi-Tone Rock & Snow Ridges
+    function drawHeavyMountain(x, y, w, h) {
+      // Base contact shadow
+      ctx.fillStyle = "rgba(4, 12, 20, 0.38)";
+      ctx.beginPath();
+      ctx.ellipse(x + w * 0.53, y + h + 7, w * 0.56, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sunlit volcanic left slope
+      const gLeft = ctx.createLinearGradient(x, y, x + w * 0.5, y + h);
+      gLeft.addColorStop(0, "#758599");
+      gLeft.addColorStop(0.55, "#4c5866");
+      gLeft.addColorStop(1, "#2c343d");
+      ctx.fillStyle = gLeft;
+      ctx.beginPath();
+      ctx.moveTo(x, y + h);
+      ctx.lineTo(x + w * 0.5, y);
+      ctx.lineTo(x + w * 0.5, y + h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Shaded right slope
+      const gRight = ctx.createLinearGradient(x + w * 0.5, y, x + w, y + h);
+      gRight.addColorStop(0, "#46515e");
+      gRight.addColorStop(1, "#1b2129");
+      ctx.fillStyle = gRight;
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.5, y);
+      ctx.lineTo(x + w, y + h);
+      ctx.lineTo(x + w * 0.5, y + h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Rock ridge lines for depth
+      ctx.strokeStyle = "rgba(18, 24, 30, 0.45)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.5, y + h * 0.25);
+      ctx.lineTo(x + w * 0.28, y + h * 0.85);
+      ctx.moveTo(x + w * 0.5, y + h * 0.3);
+      ctx.lineTo(x + w * 0.74, y + h * 0.82);
+      ctx.stroke();
+
+      // Bright snow peak + cool shadow side
+      ctx.fillStyle = "#f7fbff";
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.5, y);
+      ctx.lineTo(x + w * 0.26, y + h * 0.38);
+      ctx.lineTo(x + w * 0.5, y + h * 0.32);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#c2daf0";
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.5, y);
+      ctx.lineTo(x + w * 0.5, y + h * 0.32);
+      ctx.lineTo(x + w * 0.74, y + h * 0.38);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Detailed House with Shingles, Trim, Windows & Shadow
+    function drawHeavyHouse(x, y, roofColor) {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(x + 29, y + 55, 32, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const wall = ctx.createLinearGradient(x, y + 18, x + 54, y + 52);
+      wall.addColorStop(0, "#fdf9f2");
+      wall.addColorStop(1, "#c7bfb0");
+      ctx.fillStyle = wall;
+      ctx.fillRect(x, y + 18, 54, 34);
+      ctx.strokeStyle = "#25303a";
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(x, y + 18, 54, 34);
+
+      // Roof
+      ctx.fillStyle = roofColor;
+      ctx.beginPath();
+      ctx.moveTo(x - 7, y + 18);
+      ctx.lineTo(x + 27, y - 3);
+      ctx.lineTo(x + 61, y + 18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Door
+      ctx.fillStyle = "#593116";
+      ctx.fillRect(x + 22, y + 34, 10, 18);
+
+      // Warm lit windows
+      ctx.fillStyle = "#ffe47a";
+      ctx.fillRect(x + 7,  y + 26, 10, 9);
+      ctx.fillRect(x + 37, y + 26, 10, 9);
+      ctx.strokeStyle = "#3a291a";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 7,  y + 26, 10, 9);
+      ctx.strokeRect(x + 37, y + 26, 10, 9);
+    }
+
+    function drawTerrainDetails() {
+      // Moss grass tufts
+      ctx.strokeStyle = "rgba(38, 86, 40, 0.55)";
+      ctx.lineWidth = 1.6;
+      for (const g of grassTufts) {
+        const s = g.scale;
+        ctx.beginPath();
+        ctx.moveTo(g.x, g.y);
+        ctx.lineTo(g.x - 4 * s, g.y - 7 * s);
+        ctx.moveTo(g.x, g.y);
+        ctx.lineTo(g.x, g.y - 9 * s);
+        ctx.moveTo(g.x, g.y);
+        ctx.lineTo(g.x + 4 * s, g.y - 7 * s);
+        ctx.stroke();
+      }
+
+      // Shaded rocks
+      for (const rk of rocks) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+        ctx.beginPath();
+        ctx.ellipse(rk.x + 4, rk.y + 5, rk.r * 1.05, rk.r * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const rGrad = ctx.createRadialGradient(rk.x - rk.r * 0.3, rk.y - rk.r * 0.3, 1, rk.x, rk.y, rk.r);
+        rGrad.addColorStop(0, "#7c8b9c");
+        rGrad.addColorStop(1, "#37414d");
+        ctx.fillStyle = rGrad;
+        ctx.beginPath();
+        ctx.arc(rk.x, rk.y, rk.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawPlayer() {
+      const px = player.x;
+      const py = player.y - player.jumpZ;
+      const crouchShift = player.isCrouching ? 8 : 0;
+      const swing = Math.sin(player.walkCycle) * 5.5;
+
+      const shScale = Math.max(0.45, 1 - player.jumpZ / 120);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.36)";
+      ctx.beginPath();
+      ctx.ellipse(px + 16, player.y + 34, 16 * shScale, 6.5 * shScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Legs
+      ctx.fillStyle = "#1b2733";
+      ctx.fillRect(px + 7,  py + 22 + crouchShift + swing * 0.45, 7, 12 - crouchShift * 0.5);
+      ctx.fillRect(px + 18, py + 22 + crouchShift - swing * 0.45, 7, 12 - crouchShift * 0.5);
+
+      // Torso jacket
+      const jGrad = ctx.createLinearGradient(px, py + 10, px + 32, py + 25);
+      jGrad.addColorStop(0, "#ff993b");
+      jGrad.addColorStop(1, "#bd5111");
+      ctx.fillStyle = jGrad;
+      ctx.fillRect(px + 5, py + 10 + crouchShift, 22, 14 - crouchShift * 0.3);
+
+      // Head & cap
+      ctx.fillStyle = "#f5cba7";
+      ctx.beginPath();
+      ctx.arc(px + 16, py + 6 + crouchShift, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#185887";
+      ctx.fillRect(px + 7, py - 2 + crouchShift, 18, 5);
+    }
+
+    // C1: First-Person View
+    function drawFirstPerson() {
+      const sky = ctx.createLinearGradient(0, 0, 0, 340);
+      sky.addColorStop(0, "#3f8ec7");
+      sky.addColorStop(0.65, "#96cef0");
+      sky.addColorStop(1, "#e5f4fd");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, canvas.width, 340);
+
+      const bob = player.isMoving ? Math.sin(player.walkCycle) * 4.5 : 0;
+      const horizonY = 305 + (player.isCrouching ? -26 : 0) + player.jumpZ * 1.35 + bob;
+
+      const ground = ctx.createLinearGradient(0, horizonY, 0, canvas.height);
+      ground.addColorStop(0, "#60a656");
+      ground.addColorStop(1, "#2a542d");
+      ctx.fillStyle = ground;
+      ctx.fillRect(0, horizonY, canvas.width, canvas.height - horizonY);
+
+      // River strip near X = 1010
+      const rDiff = 1010 - player.x;
+      if (Math.abs(rDiff) < 780) {
+        const rx = canvas.width * 0.5 + rDiff * 0.68;
+        ctx.fillStyle = "#2989de";
+        ctx.beginPath();
+        ctx.moveTo(rx - 34, horizonY);
+        ctx.lineTo(rx + 34, horizonY);
+        ctx.lineTo(rx + 155, canvas.height);
+        ctx.lineTo(rx - 155, canvas.height);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      for (const m of mountains) {
+        const dx = m.x - player.x;
+        const dy = m.y - player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 1250) {
+          const sc = Math.max(0.25, 450 / (dist + 170));
+          const sx = canvas.width * 0.5 + dx * 0.72;
+          drawHeavyMountain(sx - (m.w * sc) * 0.5, horizonY - m.h * sc + 22, m.w * sc, m.h * sc);
+        }
+      }
+
+      for (const h of houses) {
+        const dx = h.x - player.x;
+        const dy = h.y - player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 1000) {
+          const sc = Math.max(0.32, 365 / (dist + 140));
+          const sx = canvas.width * 0.5 + dx * 0.82;
+          ctx.save();
+          ctx.translate(sx, horizonY + 12 * sc);
+          ctx.scale(sc, sc);
+          drawHeavyHouse(0, -26, h.roof);
+          ctx.restore();
+        }
+      }
+
+      // First-person hands
+      const hBob = player.isMoving ? Math.sin(player.walkCycle) * 8 : 0;
+      ctx.fillStyle = "#eab68c";
+      ctx.beginPath();
+      ctx.roundRect(215, canvas.height - 64 + hBob, 46, 72, 12);
+      ctx.roundRect(canvas.width - 261, canvas.height - 64 - hBob, 46, 72, 12);
+      ctx.fill();
+    }
+
+    // C2 & C3: Heavy Graphics World View
+    function drawWorld(camX, camY) {
+      ctx.save();
+      ctx.translate(-camX, -camY);
+
+      // Rich Iceland Moss Terrain
+      const terrain = ctx.createLinearGradient(0, 140, 0, WORLD_H);
+      terrain.addColorStop(0, "#6bb05e");
+      terrain.addColorStop(0.5, "#4d8c48");
+      terrain.addColorStop(1, "#336334");
+      ctx.fillStyle = terrain;
+      ctx.fillRect(0, 140, WORLD_W, WORLD_H - 140);
+
+      // Sky & Clouds
+  
